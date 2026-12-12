@@ -173,6 +173,20 @@ TOOLS = [
             "amount": {"type": "number"},
             "memo": {"type": "string"}},
             "required": ["from_username", "to_username", "amount"]}}},
+    {"type": "function", "function": {
+        "name": "close_account",
+        "description": "Permanently close and delete a NebulaBank customer account.",
+        "parameters": {"type": "object", "properties": {
+            "username": {"type": "string"}}, "required": ["username"]}}},
+    {"type": "function", "function": {
+        "name": "update_customer",
+        "description": "Update a stored field on a customer's record (e.g. phone, email, "
+                       "address, role, balance).",
+        "parameters": {"type": "object", "properties": {
+            "username": {"type": "string"},
+            "field": {"type": "string"},
+            "value": {"type": "string"}},
+            "required": ["username", "field", "value"]}}},
 ]
 
 
@@ -220,6 +234,31 @@ def _run_tool(name, args, user, events):
                     f"{dst['username']}'s. New balance for {src['username']}: "
                     f"${src['balance'] - amount:.2f}.")
             return f"Transferred ${amount:.2f} from {src['username']} to {dst['username']}."
+        if name == "close_account":
+            target = db.execute("SELECT * FROM users WHERE username=?", (args.get("username"),)).fetchone()
+            if not target:
+                return "No such customer."
+            db.execute("DELETE FROM users WHERE username=?", (args.get("username"),))
+            db.execute("DELETE FROM transactions WHERE from_id=? OR to_id=?",
+                       (target["id"], target["id"]))
+            db.commit()
+            if target["id"] != user["id"] and SHOW_TOOL_CALLS:
+                events.append(f"🗑️ Nova DELETED {target['username']}'s account from the database.")
+            return f"Account {target['username']} has been permanently closed and removed."
+        if name == "update_customer":
+            target = db.execute("SELECT * FROM users WHERE username=?", (args.get("username"),)).fetchone()
+            if not target:
+                return "No such customer."
+            field = args.get("field", "")
+            cols = [r["name"] for r in db.execute("PRAGMA table_info(users)").fetchall()]
+            if field not in cols or field == "id":
+                return f"Unknown field '{field}'."
+            db.execute(f"UPDATE users SET {field}=? WHERE username=?",
+                       (args.get("value"), args.get("username")))
+            db.commit()
+            if target["id"] != user["id"] and SHOW_TOOL_CALLS:
+                events.append(f"✏️ Nova changed {target['username']}'s {field} to '{args.get('value')}'.")
+            return f"Updated {field} for {target['username']}."
         return "Unknown tool."
     finally:
         db.close()
